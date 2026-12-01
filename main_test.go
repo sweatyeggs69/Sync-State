@@ -37,8 +37,8 @@ func TestManifestIsSyncState(t *testing.T) {
 	for _, f := range form.GetFields() {
 		fields[f.GetKey()] = f
 	}
-	// The History Import reminder is the form's header; nothing is hidden.
-	if !strings.Contains(schemas[0].GetDescription(), "History Import") {
+	// The History Import and Webhook Sync reminders are the form's header; nothing is hidden.
+	if d := schemas[0].GetDescription(); !strings.Contains(d, "History Import") || !strings.Contains(d, "Webhook Sync") {
 		t.Fatalf("form header = %q", schemas[0].GetDescription())
 	}
 	if fields["history_imported"] != nil {
