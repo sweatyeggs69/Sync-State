@@ -27,6 +27,8 @@ func (e *StatusError) Error() string {
 		return e.Server + " rejected the key or token (HTTP " + fmt.Sprint(e.Status) + ")"
 	case http.StatusNotFound:
 		return e.Server + " could not find that (HTTP 404)"
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return fmt.Sprintf("%s redirected the request (HTTP %d); enter the address it redirects to", e.Server, e.Status)
 	}
 	return fmt.Sprintf("%s answered HTTP %d", e.Server, e.Status)
 }
@@ -105,11 +107,18 @@ func doRequest(ctx context.Context, client *http.Client, r request, out any) err
 	return nil
 }
 
+// defaultClient never follows redirects: requests carry X-Plex-Token,
+// X-Emby-Token or a Silo key, and Go only strips Authorization when a
+// redirect leaves the host. A redirect is reported as an HTTP 3xx error.
 func defaultClient(client *http.Client) *http.Client {
-	if client != nil {
-		return client
+	if client == nil {
+		client = &http.Client{Timeout: 60 * time.Second}
+	} else {
+		copied := *client
+		client = &copied
 	}
-	return &http.Client{Timeout: 60 * time.Second}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client
 }
 
 // baseURL validates and normalizes a server address.

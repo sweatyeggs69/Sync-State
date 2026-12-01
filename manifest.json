@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.syncstate",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "stay_running": true,
@@ -47,7 +47,7 @@
     {
       "key": "settings",
       "title": "Sync State",
-      "description": "Before the first sync, run History Import (Admin › Users) for each person so past plays keep their real dates.",
+      "description": "Run History Import (Admin › Users) for each person before the first sync.",
       "json_schema": "{\"type\":\"object\",\"properties\":{\"silo_api_key\":{\"type\":\"string\"},\"plex_enabled\":{\"type\":\"boolean\"},\"plex_url\":{\"type\":\"string\"},\"plex_api_key\":{\"type\":\"string\"},\"jellyfin_enabled\":{\"type\":\"boolean\"},\"jellyfin_url\":{\"type\":\"string\"},\"jellyfin_api_key\":{\"type\":\"string\"},\"emby_enabled\":{\"type\":\"boolean\"},\"emby_url\":{\"type\":\"string\"},\"emby_api_key\":{\"type\":\"string\"},\"people\":{\"type\":\"string\"},\"first_sync\":{\"type\":\"string\",\"enum\":[\"merge\",\"silo\",\"plex\",\"jellyfin\",\"emby\"]},\"sync_positions\":{\"type\":\"boolean\"}},\"additionalProperties\":false}",
       "required": false,
       "admin_form": {

@@ -484,3 +484,25 @@ func TestRunnerMatchesIDlessTitleByFile(t *testing.T) {
 		t.Fatal("a home video with no IDs did not sync by file name")
 	}
 }
+
+func TestRedirectsAreRefusedSoTokensStayPut(t *testing.T) {
+	leaked := false
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Emby-Token") != "" {
+			leaked = true
+		}
+	}))
+	defer elsewhere.Close()
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer redirecting.Close()
+	jf, err := NewJellyfin(RemoteConfig{Enabled: true, URL: redirecting.URL, Key: "jf_key"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = jf.Accounts(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "redirected") || leaked {
+		t.Fatalf("err = %v, leaked = %v", err, leaked)
+	}
+}

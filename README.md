@@ -111,6 +111,20 @@ make build      # ./plugin manifest prints what Silo sees
 make build-all  # dist/ for every platform
 ```
 
+## Network access and data
+
+- **Silo:** Silo's own `/api/v2` on the loopback address the plugin host reports. It uses the admin key and the per-person keys it creates.
+- **Plex:** the configured server URL, plus `plex.tv`:
+  - `/api/v2/user` and `/api/servers/<id>/shared_servers` to find the server's users and their tokens;
+  - `/api/home/users` and, for Plex Home users, `/api/home/users/<id>/switch` and `/api/v2/resources`.
+- **Jellyfin / Emby:** the configured server URL only.
+- **Redirects are refused,** so tokens are never sent to another address.
+- **Stored data:** in Silo's encrypted plugin state, not on disk. That's each person's last-synced watch state (title IDs, file names, server item IDs) and the per-person Silo keys. Nothing is sent anywhere else.
+
+## Support
+
+Report problems and questions in [GitHub Issues](https://github.com/sweatyeggs69/Sync-State/issues). Maintainer: @sweatyeggs69 (see `CODEOWNERS`).
+
 ## License
 
 [MIT](LICENSE)
