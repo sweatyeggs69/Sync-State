@@ -1,0 +1,285 @@
+{
+  "plugin_id": "community.syncstate",
+  "version": "0.3.9",
+  "checksum": "__CHECKSUM__",
+  "silo_api_version": "v1",
+  "stay_running": true,
+  "supported_platforms": [
+    {
+      "os": "darwin",
+      "arch": "arm64"
+    },
+    {
+      "os": "freebsd",
+      "arch": "amd64"
+    },
+    {
+      "os": "freebsd",
+      "arch": "arm64"
+    },
+    {
+      "os": "linux",
+      "arch": "amd64"
+    },
+    {
+      "os": "linux",
+      "arch": "arm64"
+    }
+  ],
+  "capabilities": [
+    {
+      "type": "scheduled_task.v1",
+      "id": "sync",
+      "display_name": "Sync State",
+      "description": "Syncs watched, unwatched and resume points between Silo and Plex, Jellyfin and Emby for every mapped person.",
+      "scheduled_task": {
+        "default_trigger": {
+          "type": "interval",
+          "interval_ms": 300000
+        }
+      }
+    }
+  ],
+  "metadata": {
+    "configuration_check": true
+  },
+  "global_config_schema": [
+    {
+      "key": "settings",
+      "title": "Sync State",
+      "description": "⚠ Before you start: run Silo's History Import (Admin › Users › History Import) for each person first, so past plays keep their real dates. Sync State can only stamp a play with the time it syncs it.",
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"silo_api_key\":{\"type\":\"string\"},\"plex_enabled\":{\"type\":\"boolean\"},\"plex_url\":{\"type\":\"string\"},\"plex_api_key\":{\"type\":\"string\"},\"jellyfin_enabled\":{\"type\":\"boolean\"},\"jellyfin_url\":{\"type\":\"string\"},\"jellyfin_api_key\":{\"type\":\"string\"},\"emby_enabled\":{\"type\":\"boolean\"},\"emby_url\":{\"type\":\"string\"},\"emby_api_key\":{\"type\":\"string\"},\"people\":{\"type\":\"string\"},\"first_sync\":{\"type\":\"string\",\"enum\":[\"merge\",\"silo\",\"plex\",\"jellyfin\",\"emby\"]},\"sync_positions\":{\"type\":\"boolean\"}},\"additionalProperties\":false}",
+      "required": false,
+      "admin_form": {
+        "fields": [
+          {
+            "key": "silo_api_key",
+            "label": "Silo admin API key",
+            "description": "Why is this required? Silo doesn't let plugins see or change anyone's watch history on their own. Sync State uses this key only to create a limited key for each person you map, which can read the catalog and read and change that person's watch state, nothing else. Use an unscoped key on the Owner account; see the setup instructions above.",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "secret": true
+          },
+          {
+            "key": "plex_enabled",
+            "label": "Sync with Plex",
+            "control": "ADMIN_FORM_CONTROL_SWITCH",
+            "default_value": false
+          },
+          {
+            "key": "plex_url",
+            "label": "Plex server URL",
+            "description": "Address Silo uses to reach it, including the port.",
+            "control": "ADMIN_FORM_CONTROL_TEXT",
+            "placeholder": "http://192.168.1.10:32400",
+            "show_when": [
+              {
+                "field": "plex_enabled",
+                "equals": [
+                  "true"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "plex_api_key",
+            "label": "Plex owner token",
+            "description": "See the setup instructions above for where to create this.",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "secret": true,
+            "show_when": [
+              {
+                "field": "plex_enabled",
+                "equals": [
+                  "true"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "jellyfin_enabled",
+            "label": "Sync with Jellyfin",
+            "control": "ADMIN_FORM_CONTROL_SWITCH",
+            "default_value": false
+          },
+          {
+            "key": "jellyfin_url",
+            "label": "Jellyfin server URL",
+            "description": "Address Silo uses to reach it, including the port.",
+            "control": "ADMIN_FORM_CONTROL_TEXT",
+            "placeholder": "http://192.168.1.10:8096",
+            "show_when": [
+              {
+                "field": "jellyfin_enabled",
+                "equals": [
+                  "true"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "jellyfin_api_key",
+            "label": "Jellyfin API key",
+            "description": "See the setup instructions above for where to create this.",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "secret": true,
+            "show_when": [
+              {
+                "field": "jellyfin_enabled",
+                "equals": [
+                  "true"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "emby_enabled",
+            "label": "Sync with Emby",
+            "control": "ADMIN_FORM_CONTROL_SWITCH",
+            "default_value": false
+          },
+          {
+            "key": "emby_url",
+            "label": "Emby server URL",
+            "description": "Address Silo uses to reach it, including the port.",
+            "control": "ADMIN_FORM_CONTROL_TEXT",
+            "placeholder": "http://192.168.1.10:8096",
+            "show_when": [
+              {
+                "field": "emby_enabled",
+                "equals": [
+                  "true"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "emby_api_key",
+            "label": "Emby API key",
+            "description": "See the setup instructions above for where to create this.",
+            "control": "ADMIN_FORM_CONTROL_PASSWORD",
+            "secret": true,
+            "show_when": [
+              {
+                "field": "emby_enabled",
+                "equals": [
+                  "true"
+                ]
+              }
+            ]
+          },
+          {
+            "key": "people",
+            "label": "People",
+            "control": "ADMIN_FORM_CONTROL_TEXTAREA",
+            "multiline": true,
+            "rows": 6,
+            "description": "One line per Silo profile: silo-user = plex:name, jellyfin:name, emby:name. Write a non-primary profile as user › Profile. Leave a server off a line to skip it for that person; anyone not listed isn't synced. Check connection lists the exact names.",
+            "placeholder": "kyle = plex:kyle, jellyfin:kyle\nkyle › Kids = plex:Kids\npam = plex:pam, emby:pam"
+          },
+          {
+            "key": "first_sync",
+            "label": "First sync",
+            "control": "ADMIN_FORM_CONTROL_SELECT",
+            "default_value": "merge",
+            "description": "What happens the first time a person syncs. After that, the newest change anywhere wins.",
+            "options": [
+              {
+                "value": "merge",
+                "label": "Merge",
+                "description": "Anything watched anywhere becomes watched everywhere. Nothing is unwatched."
+              },
+              {
+                "value": "silo",
+                "label": "Silo is the source",
+                "description": "Everything matches Silo, unwatches included."
+              },
+              {
+                "value": "plex",
+                "label": "Plex is the source",
+                "description": "Everything matches Plex, unwatches included."
+              },
+              {
+                "value": "jellyfin",
+                "label": "Jellyfin is the source",
+                "description": "Everything matches Jellyfin, unwatches included."
+              },
+              {
+                "value": "emby",
+                "label": "Emby is the source",
+                "description": "Everything matches Emby, unwatches included."
+              }
+            ]
+          },
+          {
+            "key": "sync_positions",
+            "label": "Sync resume points",
+            "description": "Also keep where each person stopped watching in step.",
+            "control": "ADMIN_FORM_CONTROL_SWITCH",
+            "default_value": true
+          }
+        ],
+        "sections": [
+          {
+            "key": "silo",
+            "title": "Silo",
+            "description": "Lets Sync State read and change watch state for the people you map below.",
+            "field_keys": [
+              "silo_api_key"
+            ]
+          },
+          {
+            "key": "plex",
+            "title": "Plex",
+            "description": "Uses the server owner's token to act as each person's own Plex user.",
+            "field_keys": [
+              "plex_enabled",
+              "plex_url",
+              "plex_api_key"
+            ]
+          },
+          {
+            "key": "jellyfin",
+            "title": "Jellyfin",
+            "field_keys": [
+              "jellyfin_enabled",
+              "jellyfin_url",
+              "jellyfin_api_key"
+            ]
+          },
+          {
+            "key": "emby",
+            "title": "Emby",
+            "field_keys": [
+              "emby_enabled",
+              "emby_url",
+              "emby_api_key"
+            ]
+          },
+          {
+            "key": "sync",
+            "title": "People and options",
+            "description": "Who to keep in sync, and how.",
+            "field_keys": [
+              "people",
+              "first_sync",
+              "sync_positions"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "category": "Watch Providers",
+  "presentation": {
+    "display_name": "Sync State",
+    "summary": "Keep watched, unwatched and resume points in sync between Silo, Plex, Jellyfin and Emby.",
+    "description_markdown": "Sync State keeps each person's watch state the same on Silo and on your Plex, Jellyfin and Emby servers, all at once. Marking something watched or unwatched, or stopping part-way, on any server shows up on the others at the next sync. When two servers change the same title, the newest change wins.\n\nTitles match by IMDb, TMDB and TVDB IDs, and episodes by their show's IDs plus season and episode number.",
+    "setup_markdown": "0. **Import history first.** Use Silo's built-in **History Import** (Admin › Users › History Import) for each person before the first sync, so past plays keep their real dates.\n1. **Silo admin API key.** [Create a Silo API key](https://siloserver.org/docs/api-keys): in Silo open **Admin › Sign-in & Security › API Keys › Create Key** and choose the **Owner** account as the user. Sync State uses it to create a narrow key for each person you map (it can only read the catalog and read and change that person's watch state); those appear in the same list labelled *Sync State*.\n2. **Plex owner token** (if you use Plex). [Find your X-Plex-Token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) while signed in as the account that owns the server.\n3. **Jellyfin or Emby API key** (if you use them). In that server's web dashboard open **Dashboard › API Keys** and add a key named *Sync State*.\n4. Turn on each server you use, enter its URL and key, and list your **People**.\n5. Press **Check connection**. It lists the exact Silo profile and server user names if a line doesn't match.\n6. Sync State runs every 5 minutes; change that under **Scheduled Tasks**, or run it now from there.\n\nIf you used Silo's Webhook Sync or a Plex watch provider before, turn them off so plays aren't imported twice.",
+    "publisher_name": "Silo Sync",
+    "license_spdx": "NOASSERTION",
+    "homepage_url": "https://github.com/sweatyeggs69/Sync-State",
+    "source_url": "https://github.com/sweatyeggs69/Sync-State",
+    "support_url": "https://github.com/sweatyeggs69/Sync-State/issues",
+    "changelog_url": "https://github.com/sweatyeggs69/Sync-State/releases"
+  }
+}

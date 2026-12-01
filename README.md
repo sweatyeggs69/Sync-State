@@ -1,2 +1,73 @@
-# Silo-Sync
-Keep Plex, Emby, Jellyfin and Silo in sync.
+# Sync State
+
+A Silo plugin that keeps each person's **watched**, **unwatched** and **resume points** in step between Silo and Plex, Jellyfin and Emby, all at once. Everything is set up on the plugin's stock settings page in Silo, with no per-profile steps.
+
+## How it works
+
+A scheduled task runs every 5 minutes (change it under **Scheduled Tasks**). For each person:
+
+1. **Read** what they've watched and partly watched on Silo and on each enabled server.
+2. **Match** the same title across servers:
+   - Movies: by IMDb, TMDB or TVDB ID.
+   - Episodes: by the show's IDs plus season and episode.
+3. **Compare** each server with the state saved after the last run, to find what changed there: watched, unwatched or resume point moved.
+4. **Apply** each change to every other server. If two servers changed the same title, the newest change wins.
+5. **Save** the state after the writes, so the plugin's own changes never echo back.
+
+The saved state lives in Silo's encrypted plugin storage.
+
+**First sync** is chosen in settings:
+
+- **Merge** (default): anything watched anywhere becomes watched everywhere. Nothing is unwatched.
+- **A source server:** everything is made to match that server, unwatches included.
+
+## Setup (plugin settings page)
+
+0. **Before you start:** run Silo's **History Import** for each person, so past plays keep their real dates. The settings form's header reminds you.
+1. **Silo admin API key:** an unscoped key on the **Owner** account ([how to create one](https://siloserver.org/docs/api-keys)). The field says why it's needed: Silo gives plugins no other way to see or change watch history.
+2. **Plex:** server URL and the owner's X-Plex-Token ([how to find it](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/)).
+3. **Jellyfin / Emby:** server URL and an API key from that server's **Dashboard › API Keys**.
+4. **People:** one line per Silo profile.
+
+   ```
+   kyle = plex:kyle, jellyfin:kyle, emby:kyle
+   kyle › Kids = plex:Kids
+   pam = jellyfin:pam
+   ```
+
+   - A server left off a line is skipped for that person.
+   - A profile not listed isn't synced.
+5. Press **Check connection**. Any line that doesn't match gets listed with the exact names to use.
+
+The setup links open in a new tab from the plugin's setup instructions. Silo shows field descriptions as plain text, so links can only go in the setup instructions.
+
+## How it reaches each server
+
+- **Silo:** through `/api/v2` on loopback.
+  - Silo doesn't let API keys impersonate, so the admin key creates one narrow key per mapped account. That key can only read the catalog and read and change that account's watch state.
+  - These keys show in **API Keys** as *Sync State*, and their creation is audited.
+- **Plex:** the owner token finds every user on the server, then gets each one's own server token. Each person's reads and writes use their own token. Plex Home users with a PIN can't be synced; share the server with them instead.
+- **Jellyfin / Emby:** the admin API key acts for each user.
+
+## Titles a server doesn't have
+
+- **Music, photos and audiobooks are ignored.** Only movies and TV episodes are read, on every server.
+- **A movie or episode one server doesn't have** (e.g. a Plex-only library) still syncs between the servers that do. The missing server is counted as "not in a library", not treated as an error.
+- **The change stays pending and is retried each run.** If that server adds the title later, it picks up the watched state then, unless a newer change somewhere has replaced it.
+
+## Known limits
+
+- **Silo and Plex can't backdate a play,** so a play copied to them is stamped with the sync time. Jellyfin and Emby keep the original date. That's why History Import comes first.
+- **Unwatches have no timestamp anywhere,** so one is dated when it's detected.
+- **Every run reads each person's full watched list on every server,** which is how unwatches are found. That's fine for home libraries; lengthen the interval if it's slow.
+- **Only one server of each type** can be configured.
+- **Turn off Silo's Webhook Sync and any Plex watch-provider connections,** so plays aren't imported twice.
+
+## Development
+
+```sh
+make test       # engine tests plus fake Silo, Plex and Jellyfin servers
+make vet
+make build      # ./plugin manifest prints what Silo sees
+make build-all  # dist/ for every platform
+```

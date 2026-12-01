@@ -1,0 +1,7 @@
+/dist/
+/plugin
+.DS_Store
+
+# Local agent/tooling state
+/.agents/
+/.claude/
