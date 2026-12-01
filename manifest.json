@@ -1,6 +1,6 @@
 {
   "plugin_id": "community.syncstate",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "stay_running": true,
@@ -47,7 +47,7 @@
     {
       "key": "settings",
       "title": "Sync State",
-      "description": "⚠ Before you start: run Silo's History Import (Admin › Users › History Import) for each person first, so past plays keep their real dates. Sync State can only stamp a play with the time it syncs it.",
+      "description": "Before the first sync, run History Import (Admin › Users) for each person so past plays keep their real dates.",
       "json_schema": "{\"type\":\"object\",\"properties\":{\"silo_api_key\":{\"type\":\"string\"},\"plex_enabled\":{\"type\":\"boolean\"},\"plex_url\":{\"type\":\"string\"},\"plex_api_key\":{\"type\":\"string\"},\"jellyfin_enabled\":{\"type\":\"boolean\"},\"jellyfin_url\":{\"type\":\"string\"},\"jellyfin_api_key\":{\"type\":\"string\"},\"emby_enabled\":{\"type\":\"boolean\"},\"emby_url\":{\"type\":\"string\"},\"emby_api_key\":{\"type\":\"string\"},\"people\":{\"type\":\"string\"},\"first_sync\":{\"type\":\"string\",\"enum\":[\"merge\",\"silo\",\"plex\",\"jellyfin\",\"emby\"]},\"sync_positions\":{\"type\":\"boolean\"}},\"additionalProperties\":false}",
       "required": false,
       "admin_form": {
@@ -274,12 +274,13 @@
     "display_name": "Sync State",
     "summary": "Keep watched, unwatched and resume points in sync between Silo, Plex, Jellyfin and Emby.",
     "description_markdown": "Sync State keeps each person's watch state the same on Silo and on your Plex, Jellyfin and Emby servers, all at once. Marking something watched or unwatched, or stopping part-way, on any server shows up on the others at the next sync. When two servers change the same title, the newest change wins.\n\nTitles match by IMDb, TMDB and TVDB IDs, and episodes by their show's IDs plus season and episode number.",
-    "setup_markdown": "0. **Import history first.** Use Silo's built-in **History Import** (Admin › Users › History Import) for each person before the first sync, so past plays keep their real dates.\n1. **Silo admin API key.** [Create a Silo API key](https://siloserver.org/docs/api-keys): in Silo open **Admin › Sign-in & Security › API Keys › Create Key** and choose the **Owner** account as the user. Sync State uses it to create a narrow key for each person you map (it can only read the catalog and read and change that person's watch state); those appear in the same list labelled *Sync State*.\n2. **Plex owner token** (if you use Plex). [Find your X-Plex-Token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) while signed in as the account that owns the server.\n3. **Jellyfin or Emby API key** (if you use them). In that server's web dashboard open **Dashboard › API Keys** and add a key named *Sync State*.\n4. Turn on each server you use, enter its URL and key, and list your **People**.\n5. Press **Check connection**. It lists the exact Silo profile and server user names if a line doesn't match.\n6. Sync State runs every 5 minutes; change that under **Scheduled Tasks**, or run it now from there.\n\nIf you used Silo's Webhook Sync or a Plex watch provider before, turn them off so plays aren't imported twice.",
-    "publisher_name": "Silo Sync",
-    "license_spdx": "NOASSERTION",
+    "setup_markdown": "0. **Before you start:** use Silo's built-in **History Import** (Admin › Users › History Import) for each person before the first sync, so past plays keep their real dates.\n1. **Silo admin API key.** [Create a Silo API key](https://siloserver.org/docs/api-keys): in Silo open **Admin › Sign-in & Security › API Keys › Create Key** and choose the **Owner** account as the user. Sync State uses it to create a narrow key for each person you map (it can only read the catalog and read and change that person's watch state); those appear in the same list labelled *Sync State*.\n2. **Plex owner token** (if you use Plex). [Find your X-Plex-Token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) while signed in as the account that owns the server.\n3. **Jellyfin or Emby API key** (if you use them). In that server's web dashboard open **Dashboard › API Keys** and add a key named *Sync State*.\n4. Turn on each server you use, enter its URL and key, and list your **People**.\n5. Press **Check connection**. It lists the exact Silo profile and server user names if a line doesn't match.\n6. Sync State runs every 5 minutes; change that under **Scheduled Tasks**, or run it now from there.\n\nIf you used Silo's Webhook Sync or a Plex watch provider before, turn them off so plays aren't imported twice.",
+    "publisher_name": "sweatyeggs69",
+    "license_spdx": "MIT",
     "homepage_url": "https://github.com/sweatyeggs69/Sync-State",
     "source_url": "https://github.com/sweatyeggs69/Sync-State",
     "support_url": "https://github.com/sweatyeggs69/Sync-State/issues",
-    "changelog_url": "https://github.com/sweatyeggs69/Sync-State/releases"
+    "changelog_url": "https://github.com/sweatyeggs69/Sync-State/releases",
+    "publisher_url": "https://github.com/sweatyeggs69"
   }
 }

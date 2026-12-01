@@ -21,6 +21,20 @@ The saved state lives in Silo's encrypted plugin storage.
 - **Merge** (default): anything watched anywhere becomes watched everywhere. Nothing is unwatched.
 - **A source server:** everything is made to match that server, unwatches included.
 
+## Install
+
+1. Download the binary for the machine Silo runs on from the [latest release](https://github.com/sweatyeggs69/Sync-State/releases/latest):
+   - `plugin-linux-amd64` for most Docker, Unraid and x86 servers;
+   - `plugin-linux-arm64` for a Raspberry Pi or other ARM machine;
+   - `plugin-darwin-arm64` for Apple Silicon.
+2. In Silo, upload it on the admin plugin page.
+
+Each release includes `checksums.txt`. Every binary also carries a signed build provenance record, which you can check with:
+
+```sh
+gh attestation verify plugin-linux-amd64 --repo sweatyeggs69/Sync-State
+```
+
 ## Setup (plugin settings page)
 
 0. **Before you start:** run Silo's **History Import** for each person, so past plays keep their real dates. The settings form's header reminds you.
@@ -63,6 +77,25 @@ The setup links open in a new tab from the plugin's setup instructions. Silo sho
 - **Only one server of each type** can be configured.
 - **Turn off Silo's Webhook Sync and any Plex watch-provider connections,** so plays aren't imported twice.
 
+## Releasing
+
+1. Set `version` in `manifest.json` (e.g. `0.3.11`) and merge it to `main`.
+2. Tag that commit and push the tag:
+
+   ```sh
+   git tag v0.3.11
+   git push origin v0.3.11
+   ```
+
+The **Release** workflow:
+- checks that the tag matches `manifest.json` and is on `main`;
+- runs the tests;
+- builds every platform the manifest lists;
+- writes `checksums.txt` and a provenance attestation;
+- publishes the GitHub release with generated notes.
+
+A tag with a suffix, such as `v0.4.0-beta.1`, is published as a prerelease.
+
 ## Development
 
 ```sh
@@ -71,3 +104,7 @@ make vet
 make build      # ./plugin manifest prints what Silo sees
 make build-all  # dist/ for every platform
 ```
+
+## License
+
+[MIT](LICENSE)

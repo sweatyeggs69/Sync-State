@@ -1,0 +1,88 @@
+name: Release
+
+# A release is a v<version> tag on main whose version matches manifest.json
+# "version". Assets follow Silo's first-party plugin releases: one binary
+# per platform named plugin-<goos>-<goarch>, plus checksums.txt. Each binary
+# also gets a signed build provenance attestation (gh attestation verify).
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the tagged commit with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag against main and manifest.json
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $TAG is not v<semver>."
+            exit 1
+          fi
+          version="${TAG#v}"
+          manifest="$(jq -r .version manifest.json)"
+          if [ "$version" != "$manifest" ]; then
+            echo "::error::Tag $TAG does not match manifest.json version $manifest."
+            exit 1
+          fi
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG is not on main."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Build every platform in manifest.json
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          names=()
+          while read -r goos goarch; do
+            name="plugin-${goos}-${goarch}"
+            GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+              go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o "dist/${name}" .
+            names+=("$name")
+          done < <(jq -r '.supported_platforms[] | "\(.os) \(.arch)"' manifest.json)
+          (cd dist && sha256sum "${names[@]}") > dist/checksums.txt
+          cat dist/checksums.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/plugin-*
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=(--title "Sync State ${TAG}" --generate-notes --verify-tag)
+          if [[ "$TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" "${flags[@]}" dist/plugin-* dist/checksums.txt
