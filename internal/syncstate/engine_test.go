@@ -40,6 +40,17 @@ func (m *memEndpoint) refOf(t Title) string {
 			}
 		}
 	}
+	// Then by file name, as the real servers fall back to.
+	for _, k := range t.FileKeys() {
+		want[k] = true
+	}
+	for ref, lt := range m.library {
+		for _, k := range lt.FileKeys() {
+			if want[k] {
+				return ref
+			}
+		}
+	}
 	return ""
 }
 
@@ -352,5 +363,63 @@ func TestParsePeople(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %v should mention %q", err, want)
 		}
+	}
+}
+
+func TestFileTail(t *testing.T) {
+	cases := []struct {
+		path string
+		kind Kind
+		want string
+	}{
+		{"/data/movies/Heat (1995)/Heat (1995).mkv", Movie, "heat (1995)/heat (1995)"},
+		{`D:\Media\Movies\Heat (1995)\Heat (1995).MP4`, Movie, "heat (1995)/heat (1995)"},
+		{"/media/tv/The Office/Season 01/The Office - S01E01.mkv", Episode, "the office/season 01/the office - s01e01"},
+		{"/x/a.b", Movie, ""}, // too short to be a safe key
+	}
+	for _, c := range cases {
+		if got := fileTail(c.path, c.kind); got != c.want {
+			t.Errorf("fileTail(%q) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}
+
+func TestGroupTitlesFileFallback(t *testing.T) {
+	file := func(t Title, path string) Title { t.addFile(path); return t }
+	// Same file, numbered differently by two servers: one title.
+	tvdbNumbering := file(Title{Kind: Episode, Series: IDs{TVDB: "1"}, Season: 1, Episode: 13}, "/a/Show/Season 1/Show 13.mkv")
+	tmdbNumbering := file(Title{Kind: Episode, Series: IDs{TVDB: "1"}, Season: 2, Episode: 1}, "/b/Show/Season 1/Show 13.mkv")
+	// Same file name, different shows: never joined.
+	otherShow := file(Title{Kind: Episode, Series: IDs{TVDB: "2"}, Season: 1, Episode: 1}, "/c/Show/Season 1/Show 13.mkv")
+	// No IDs at all: joined by file.
+	noIDs := file(Title{Kind: Movie}, "/d/Home/Vacation 2019.mkv")
+	noIDs2 := file(Title{Kind: Movie}, "/e/Home/Vacation 2019.mp4")
+	u := groupTitles([]Title{tvdbNumbering, tmdbNumbering, otherShow, noIDs, noIDs2})
+	g := func(t Title) string { return u.group(t.allKeys()) }
+	if g(tvdbNumbering) == "" || g(tvdbNumbering) != g(tmdbNumbering) {
+		t.Fatal("differently numbered copies of one file were not joined")
+	}
+	if g(otherShow) == g(tvdbNumbering) {
+		t.Fatal("a different show was joined by file name")
+	}
+	if g(noIDs) == "" || g(noIDs) != g(noIDs2) {
+		t.Fatal("ID-less titles with the same file were not joined")
+	}
+}
+
+func TestFileMatchSyncsDifferentlyNumberedEpisode(t *testing.T) {
+	w := newWorld(t)
+	silo, plex := w.ep("silo"), w.ep("plex")
+	// Plex numbers the anime episode S02E01, Silo S01E13; same file.
+	plexEp := Title{Kind: Episode, Series: IDs{TVDB: "999"}, Season: 2, Episode: 1, Name: "Anime"}
+	plexEp.addFile("/data/tv/Anime/Season 01/Anime - 13.mkv")
+	siloEp := Title{Kind: Episode, Series: IDs{TVDB: "999"}, Season: 1, Episode: 13, Name: "Anime"}
+	siloEp.addFile("/mnt/tv/Anime/Season 01/Anime - 13.mkv")
+	plex.library["plex-anime"], silo.library["silo-anime"] = plexEp, siloEp
+	w.sync(FirstSyncMerge)
+	plex.state["plex-anime"] = Record{Title: plexEp, Ref: "plex-anime", Watched: true, WatchedAt: w.clock}
+	w.sync(FirstSyncMerge)
+	if !silo.state["silo-anime"].Watched {
+		t.Fatal("file-matched episode did not sync")
 	}
 }

@@ -36,6 +36,11 @@ type Silo struct {
 	keys   map[string]string // account user ID -> minted key
 	titles map[string]Title  // content ID -> title (stable, kept across runs)
 	exists map[string]bool   // content ID -> present in catalog (per run)
+	// files maps file keys to content IDs (per run, built on first need).
+	files map[string]string
+	// noPaths is set when Silo won't return file paths; file matching is
+	// then skipped for Silo.
+	noPaths bool
 }
 
 func NewSilo(adminKey, base string, store Store, client *http.Client) (*Silo, error) {
@@ -50,7 +55,7 @@ func (s *Silo) Name() string { return "silo" }
 
 func (s *Silo) BeginRun() {
 	s.mu.Lock()
-	s.exists = map[string]bool{}
+	s.exists, s.files = map[string]bool{}, nil
 	s.mu.Unlock()
 }
 
@@ -330,7 +335,7 @@ func (s *Silo) Read(ctx context.Context, account Account) ([]Record, error) {
 	defer s.mu.Unlock()
 	for _, id := range order {
 		title, ok := s.titles[id]
-		if !ok || len(title.Keys()) == 0 {
+		if !ok || !title.matchable() {
 			continue
 		}
 		rec := *byID[id]
@@ -351,10 +356,44 @@ type siloCatalogItem struct {
 	SeriesTitle   string     `json:"series_title"`
 	SeasonNumber  flexInt    `json:"season_number"`
 	EpisodeNumber flexInt    `json:"episode_number"`
+	Versions      []struct {
+		FilePath string `json:"file_path"`
+	} `json:"versions"`
 }
 
 func (c siloCatalogItem) ids() IDs {
 	return IDs{IMDB: c.IMDB, TMDB: string(c.TMDB), TVDB: string(c.TVDB)}
+}
+
+// catalogPage reads one page of admin/catalog/items, with file paths unless
+// Silo has refused them before. A refusal turns file paths off and retries.
+func (s *Silo) catalogPage(ctx context.Context, q url.Values) ([]siloCatalogItem, string, error) {
+	var page struct {
+		siloPage
+		Items []siloCatalogItem `json:"items"`
+	}
+	s.mu.Lock()
+	paths := !s.noPaths
+	s.mu.Unlock()
+	if paths {
+		q.Set("include_file_paths", "true")
+	}
+	err := s.call(ctx, s.adminKey, "", http.MethodGet, "/admin/catalog/items", q, nil, &page)
+	if paths && (isStatus(err, http.StatusForbidden) || isStatus(err, http.StatusBadRequest) || isStatus(err, http.StatusUnprocessableEntity)) {
+		s.mu.Lock()
+		s.noPaths = true
+		s.mu.Unlock()
+		q.Del("include_file_paths")
+		err = s.call(ctx, s.adminKey, "", http.MethodGet, "/admin/catalog/items", q, nil, &page)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if page.Page.HasMore {
+		next = page.Page.NextCursor
+	}
+	return page.Items, next, nil
 }
 
 // catalog fetches catalog rows for content IDs, 200 at a time. Absent IDs
@@ -362,18 +401,61 @@ func (c siloCatalogItem) ids() IDs {
 func (s *Silo) catalog(ctx context.Context, ids []string) (map[string]siloCatalogItem, error) {
 	out := map[string]siloCatalogItem{}
 	for start := 0; start < len(ids); start += 200 {
-		q := url.Values{"content_ids": ids[start:min(start+200, len(ids))]}
-		var page struct {
-			Items []siloCatalogItem `json:"items"`
-		}
-		if err := s.call(ctx, s.adminKey, "", http.MethodGet, "/admin/catalog/items", q, nil, &page); err != nil {
+		items, _, err := s.catalogPage(ctx, url.Values{"content_ids": ids[start:min(start+200, len(ids))]})
+		if err != nil {
 			return nil, err
 		}
-		for _, item := range page.Items {
+		for _, item := range items {
 			out[item.ContentID] = item
 		}
 	}
 	return out, nil
+}
+
+func (c siloCatalogItem) withFiles(t Title) Title {
+	for _, v := range c.Versions {
+		t.addFile(v.FilePath)
+	}
+	return t
+}
+
+// fileIndex lists the whole movie and episode catalog with file paths, once
+// per run and only when a title needs a file match.
+func (s *Silo) fileIndex(ctx context.Context) (map[string]string, error) {
+	s.mu.Lock()
+	cached, off := s.files, s.noPaths
+	s.mu.Unlock()
+	if cached != nil || off {
+		return cached, nil
+	}
+	files := map[string]string{}
+	for _, kind := range []Kind{Movie, Episode} {
+		typ := map[Kind]string{Movie: "movie", Episode: "episode"}[kind]
+		cursor := ""
+		for pages := 0; pages < 5000; pages++ {
+			q := url.Values{"type": {typ}, "limit": {"200"}}
+			if cursor != "" {
+				q.Set("cursor", cursor)
+			}
+			items, next, err := s.catalogPage(ctx, q)
+			if err != nil {
+				return nil, err
+			}
+			for _, item := range items {
+				for _, fk := range item.withFiles(Title{Kind: kind}).FileKeys() {
+					files[fk] = item.ContentID
+				}
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+	}
+	s.mu.Lock()
+	s.files = files
+	s.mu.Unlock()
+	return files, nil
 }
 
 // loadTitles fills the title cache for content IDs not seen before.
@@ -410,11 +492,11 @@ func (s *Silo) loadTitles(ctx context.Context, ids []string) error {
 		}
 		switch item.Type {
 		case "movie":
-			s.titles[id] = Title{Kind: Movie, IDs: item.ids(), Name: item.Title}
+			s.titles[id] = item.withFiles(Title{Kind: Movie, IDs: item.ids(), Name: item.Title})
 		case "episode":
-			s.titles[id] = Title{Kind: Episode, IDs: item.ids(), Series: series[item.SeriesID].ids(),
+			s.titles[id] = item.withFiles(Title{Kind: Episode, IDs: item.ids(), Series: series[item.SeriesID].ids(),
 				Season: int(item.SeasonNumber), Episode: int(item.EpisodeNumber),
-				Name: item.SeriesTitle + " " + seLabel(int(item.SeasonNumber), int(item.EpisodeNumber))}
+				Name: item.SeriesTitle + " " + seLabel(int(item.SeasonNumber), int(item.EpisodeNumber))})
 		default:
 			s.titles[id] = Title{}
 		}
@@ -465,9 +547,34 @@ func (s *Silo) Resolve(ctx context.Context, _ Account, titles []Title) (map[int]
 		s.exists[id] = ok
 	}
 	out := map[int]string{}
+	needFiles := false
 	for i, t := range titles {
 		for _, id := range candidates(t) {
 			if s.exists[id] {
+				out[i] = id
+				break
+			}
+		}
+		if _, ok := out[i]; !ok && len(t.Files) > 0 {
+			needFiles = true
+		}
+	}
+	if !needFiles {
+		return out, nil
+	}
+	// No ID match: fall back to the file name.
+	s.mu.Unlock()
+	files, err := s.fileIndex(ctx)
+	s.mu.Lock()
+	if err != nil {
+		return nil, err
+	}
+	for i, t := range titles {
+		if _, ok := out[i]; ok {
+			continue
+		}
+		for _, fk := range t.FileKeys() {
+			if id := files[fk]; id != "" {
 				out[i] = id
 				break
 			}

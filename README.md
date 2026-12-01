@@ -10,6 +10,7 @@ A scheduled task runs every 5 minutes (change it under **Scheduled Tasks**). For
 2. **Match** the same title across servers:
    - Movies: by IMDb, TMDB or TVDB ID.
    - Episodes: by the show's IDs plus season and episode.
+   - **File name fallback:** when IDs don't match, titles match by the end of the file path (folder and file name; for episodes, show and season folders too), ignoring case and extension, so different mount points don't matter. Two titles are never joined this way if their IDs say they're different movies or shows. This covers home videos with no IDs, and episodes numbered differently on each server, such as anime on TVDB vs TMDB.
 3. **Compare** each server with the state saved after the last run, to find what changed there: watched, unwatched or resume point moved.
 4. **Apply** each change to every other server. If two servers changed the same title, the newest change wins.
 5. **Save** the state after the writes, so the plugin's own changes never echo back.
@@ -38,7 +39,12 @@ gh attestation verify plugin-linux-amd64 --repo sweatyeggs69/Sync-State
 ## Setup (plugin settings page)
 
 0. **Before you start:** run Silo's **History Import** for each person, so past plays keep their real dates. The settings form's header reminds you.
-1. **Silo admin API key:** an unscoped key on the **Owner** account ([how to create one](https://siloserver.org/docs/api-keys)). The field says why it's needed: Silo gives plugins no other way to see or change watch history.
+1. **Silo admin API key:** an **unscoped** key on the **Owner** account ([how to create one](https://siloserver.org/docs/api-keys)). Silo gives plugins no other way to see or change watch history. It's used for:
+   - listing users and profiles (`admin:users`);
+   - reading the catalog with file paths (`admin:catalog:paths`);
+   - creating one limited key per mapped person, with only `catalog:read`, `watch:read` and `watch:write`.
+
+   It must be unscoped, because scoped keys can't create keys.
 2. **Plex:** server URL and the owner's X-Plex-Token ([how to find it](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/)).
 3. **Jellyfin / Emby:** server URL and an API key from that server's **Dashboard › API Keys**.
 4. **People:** one line per Silo profile.

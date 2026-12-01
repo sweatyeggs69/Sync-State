@@ -133,6 +133,7 @@ var jfLibrary = []map[string]any{
 	{"Id": "m1", "Name": "Heat", "Type": "Movie", "ProviderIds": map[string]string{"Imdb": "tt0113277", "Tmdb": "949"}, "RunTimeTicks": 36000000000},
 	{"Id": "s1", "Name": "The Office", "Type": "Series", "ProviderIds": map[string]string{"Tvdb": "73244"}},
 	{"Id": "e1", "Name": "Pilot", "Type": "Episode", "SeriesId": "s1", "SeriesName": "The Office", "ParentIndexNumber": 1, "IndexNumber": 1, "ProviderIds": map[string]string{"Tvdb": "110413"}},
+	{"Id": "h1", "Name": "Vacation 2019", "Type": "Movie", "Path": "/media/home/Vacation 2019/Vacation 2019.mp4"},
 }
 
 func (f *fakeJellyfin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -211,7 +212,7 @@ type fakePlex struct {
 
 type plexItem struct {
 	key, kind, section, title, guid string
-	show                            string
+	show, file                      string
 	season, episode                 int
 	views                           int
 	offset                          int64
@@ -223,6 +224,7 @@ func newFakePlexServer() *fakePlex {
 		"11": {key: "11", kind: "movie", section: "1", title: "Alien", guid: "tmdb://348"},
 		"20": {key: "20", kind: "show", section: "2", title: "The Office", guid: "tvdb://73244"},
 		"21": {key: "21", kind: "episode", section: "2", title: "Pilot", show: "20", season: 1, episode: 1},
+		"12": {key: "12", kind: "movie", section: "1", title: "Vacation 2019", file: "/data/home/Vacation 2019/Vacation 2019.mkv"},
 	}}
 }
 
@@ -244,6 +246,9 @@ func (f *fakePlex) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m := map[string]any{"ratingKey": it.key, "type": it.kind, "title": it.title, "duration": 3600000}
 		if it.guid != "" {
 			m["Guid"] = []any{map[string]string{"id": it.guid}}
+		}
+		if it.file != "" {
+			m["Media"] = []any{map[string]any{"Part": []any{map[string]string{"file": it.file}}}}
 		}
 		if it.views > 0 {
 			m["viewCount"], m["lastViewedAt"] = it.views, 1764500000
@@ -464,4 +469,18 @@ func TestRunReturnsAtOnceAndSyncsInBackground(t *testing.T) {
 		t.Fatalf("a failed sync was not reported: %v", err)
 	}
 	rg.runner.Wait()
+}
+
+func TestRunnerMatchesIDlessTitleByFile(t *testing.T) {
+	rg := newRig(t, "kyle = plex:kyle, jellyfin:kyle")
+	rg.sync()
+	rg.plex.mu.Lock()
+	rg.plex.items["12"].views = 1
+	rg.plex.mu.Unlock()
+	rg.sync()
+	rg.jellyfin.mu.Lock()
+	defer rg.jellyfin.mu.Unlock()
+	if !rg.jellyfin.played["h1"] {
+		t.Fatal("a home video with no IDs did not sync by file name")
+	}
 }

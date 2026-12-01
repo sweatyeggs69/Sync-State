@@ -68,6 +68,80 @@ type Title struct {
 	Season  int    `json:"s,omitempty"`
 	Episode int    `json:"e,omitempty"`
 	Name    string `json:"n,omitempty"`
+	// Files are the title's files as fileTail keys, for matching by file
+	// name when external IDs don't settle it.
+	Files []string `json:"f,omitempty"`
+}
+
+// addFile records a file path as a match key.
+func (t *Title) addFile(path string) {
+	if tail := fileTail(path, t.Kind); tail != "" {
+		for _, f := range t.Files {
+			if f == tail {
+				return
+			}
+		}
+		t.Files = append(t.Files, tail)
+	}
+}
+
+// fileTail reduces a path to what is the same on every server that sees
+// the same file through its own mount: the last folders and the file name,
+// lowercased, without the extension. Movies keep one folder, episodes two
+// (show and season), so generic file names don't collide across titles.
+func fileTail(path string, kind Kind) string {
+	parts := strings.FieldsFunc(strings.ReplaceAll(path, "\\", "/"), func(r rune) bool { return r == '/' })
+	if len(parts) == 0 {
+		return ""
+	}
+	keep := 2
+	if kind == Episode {
+		keep = 3
+	}
+	if len(parts) > keep {
+		parts = parts[len(parts)-keep:]
+	}
+	last := parts[len(parts)-1]
+	if dot := strings.LastIndex(last, "."); dot > 0 && len(last)-dot <= 5 {
+		last = last[:dot]
+	}
+	parts[len(parts)-1] = last
+	for i, p := range parts {
+		parts[i] = strings.Join(strings.Fields(strings.ToLower(p)), " ")
+	}
+	if len(last) < 3 {
+		return ""
+	}
+	return strings.Join(parts, "/")
+}
+
+// FileKeys are the title's file match keys.
+func (t Title) FileKeys() []string {
+	keys := make([]string, 0, len(t.Files))
+	for _, f := range t.Files {
+		keys = append(keys, "f:"+f)
+	}
+	return keys
+}
+
+// allKeys are the ID keys followed by the file keys.
+func (t Title) allKeys() []string { return append(t.Keys(), t.FileKeys()...) }
+
+// matchable reports whether the title can be matched at all.
+func (t Title) matchable() bool { return len(t.Keys()) > 0 || len(t.Files) > 0 }
+
+// identity is what a title says about which movie or show it is, used to
+// refuse a file match between titles that disagree.
+func (t Title) identity() map[string]string {
+	ids := t.IDs
+	if t.Kind == Episode {
+		ids = t.Series
+	}
+	out := map[string]string{"kind": strconv.Itoa(int(t.Kind))}
+	for _, p := range ids.pairs() {
+		out[p[0]] = p[1]
+	}
+	return out
 }
 
 // Keys are the match keys a title is known by. Two titles on different
@@ -99,7 +173,7 @@ func (t Title) label() string {
 	if t.Name != "" {
 		return t.Name
 	}
-	if keys := t.Keys(); len(keys) > 0 {
+	if keys := t.allKeys(); len(keys) > 0 {
 		return keys[0]
 	}
 	return "untitled"

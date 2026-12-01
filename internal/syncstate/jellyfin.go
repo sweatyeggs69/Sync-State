@@ -69,6 +69,7 @@ type jfItem struct {
 	Name              string            `json:"Name"`
 	Type              string            `json:"Type"`
 	ProviderIDs       map[string]string `json:"ProviderIds"`
+	Path              string            `json:"Path"`
 	SeriesID          string            `json:"SeriesId"`
 	SeriesName        string            `json:"SeriesName"`
 	ParentIndexNumber flexInt           `json:"ParentIndexNumber"`
@@ -135,7 +136,7 @@ func (j *Jellyfin) items(ctx context.Context, userID string, query url.Values) (
 func (j *Jellyfin) Read(ctx context.Context, account Account) ([]Record, error) {
 	base := url.Values{
 		"Recursive": {"true"}, "IncludeItemTypes": {"Movie,Episode"},
-		"Fields": {"ProviderIds"}, "EnableUserData": {"true"},
+		"Fields": {"ProviderIds,Path"}, "EnableUserData": {"true"},
 	}
 	byID := map[string]jfItem{}
 	for _, filter := range []string{"IsPlayed", "IsResumable"} {
@@ -159,7 +160,7 @@ func (j *Jellyfin) Read(ctx context.Context, account Account) ([]Record, error) 
 	records := make([]Record, 0, len(byID))
 	for _, item := range byID {
 		title := j.title(item, seriesIDs[item.SeriesID])
-		if len(title.Keys()) == 0 {
+		if !title.matchable() {
 			continue
 		}
 		rec := Record{Title: title, Ref: item.ID, Duration: time.Duration(item.RunTimeTicks) * nanosPerTick}
@@ -177,11 +178,13 @@ func (j *Jellyfin) Read(ctx context.Context, account Account) ([]Record, error) 
 }
 
 func (j *Jellyfin) title(item jfItem, series IDs) Title {
+	t := Title{Kind: Movie, IDs: providerIDs(item.ProviderIDs), Name: item.Name}
 	if item.Type == "Episode" {
-		return Title{Kind: Episode, IDs: providerIDs(item.ProviderIDs), Series: series,
+		t = Title{Kind: Episode, IDs: providerIDs(item.ProviderIDs), Series: series,
 			Season: int(item.ParentIndexNumber), Episode: int(item.IndexNumber), Name: item.SeriesName + " " + seLabel(int(item.ParentIndexNumber), int(item.IndexNumber))}
 	}
-	return Title{Kind: Movie, IDs: providerIDs(item.ProviderIDs), Name: item.Name}
+	t.addFile(item.Path)
+	return t
 }
 
 // seriesIDs looks up the external IDs of the series the episodes belong to.
@@ -226,6 +229,10 @@ type jfIndex struct {
 	series   map[string]string
 	mu       sync.Mutex
 	episodes map[string]map[string]string
+	// files maps file keys to item IDs: movies at build time, episodes the
+	// first time an episode needs a file match.
+	files        map[string]string
+	episodeFiles bool
 }
 
 func (j *Jellyfin) index(ctx context.Context, userID string) (*jfIndex, error) {
@@ -235,13 +242,18 @@ func (j *Jellyfin) index(ctx context.Context, userID string) (*jfIndex, error) {
 	if cached != nil {
 		return cached, nil
 	}
-	index := &jfIndex{movies: map[string]string{}, series: map[string]string{}, episodes: map[string]map[string]string{}}
+	index := &jfIndex{movies: map[string]string{}, series: map[string]string{}, episodes: map[string]map[string]string{}, files: map[string]string{}}
 	for kind, target := range map[string]map[string]string{"Movie": index.movies, "Series": index.series} {
-		items, err := j.items(ctx, userID, url.Values{"Recursive": {"true"}, "IncludeItemTypes": {kind}, "Fields": {"ProviderIds"}})
+		items, err := j.items(ctx, userID, url.Values{"Recursive": {"true"}, "IncludeItemTypes": {kind}, "Fields": {"ProviderIds,Path"}})
 		if err != nil {
 			return nil, err
 		}
 		for _, item := range items {
+			if kind == "Movie" {
+				for _, fk := range j.title(item, IDs{}).FileKeys() {
+					index.files[fk] = item.ID
+				}
+			}
 			for _, pair := range providerIDs(item.ProviderIDs).pairs() {
 				if _, taken := target[pair[0]+":"+pair[1]]; !taken {
 					target[pair[0]+":"+pair[1]] = item.ID
@@ -271,20 +283,59 @@ func (j *Jellyfin) Resolve(ctx context.Context, account Account, titles []Title)
 				found[i] = ref
 			}
 		case Episode:
-			series := lookupIDs(index.series, t.Series)
-			if series == "" {
-				continue
-			}
-			episodes, err := j.seriesEpisodes(ctx, index, account.ID, series)
-			if err != nil {
-				return nil, err
-			}
-			if ref := episodes[strconv.Itoa(t.Season)+"x"+strconv.Itoa(t.Episode)]; ref != "" {
-				found[i] = ref
+			if series := lookupIDs(index.series, t.Series); series != "" {
+				episodes, err := j.seriesEpisodes(ctx, index, account.ID, series)
+				if err != nil {
+					return nil, err
+				}
+				if ref := episodes[strconv.Itoa(t.Season)+"x"+strconv.Itoa(t.Episode)]; ref != "" {
+					found[i] = ref
+				}
 			}
 		}
+		if _, ok := found[i]; ok || len(t.Files) == 0 {
+			continue
+		}
+		// No ID match: fall back to the file name.
+		if t.Kind == Episode {
+			if err := j.indexEpisodeFiles(ctx, index, account.ID); err != nil {
+				return nil, err
+			}
+		}
+		index.mu.Lock()
+		for _, fk := range t.FileKeys() {
+			if ref := index.files[fk]; ref != "" {
+				found[i] = ref
+				break
+			}
+		}
+		index.mu.Unlock()
 	}
 	return found, nil
+}
+
+// indexEpisodeFiles adds every episode's file to the index, once per run.
+func (j *Jellyfin) indexEpisodeFiles(ctx context.Context, index *jfIndex, userID string) error {
+	index.mu.Lock()
+	done := index.episodeFiles
+	index.mu.Unlock()
+	if done {
+		return nil
+	}
+	items, err := j.items(ctx, userID, url.Values{"Recursive": {"true"}, "IncludeItemTypes": {"Episode"}, "Fields": {"Path"}})
+	if err != nil {
+		return err
+	}
+	index.mu.Lock()
+	defer index.mu.Unlock()
+	for _, item := range items {
+		item.Type = "Episode"
+		for _, fk := range j.title(item, IDs{}).FileKeys() {
+			index.files[fk] = item.ID
+		}
+	}
+	index.episodeFiles = true
+	return nil
 }
 
 func (j *Jellyfin) seriesEpisodes(ctx context.Context, index *jfIndex, userID, series string) (map[string]string, error) {

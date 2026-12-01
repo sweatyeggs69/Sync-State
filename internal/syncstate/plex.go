@@ -82,6 +82,21 @@ type plexMetadata struct {
 	ParentIndex          flexInt `json:"parentIndex"`
 	GrandparentRatingKey string  `json:"grandparentRatingKey"`
 	GrandparentTitle     string  `json:"grandparentTitle"`
+	Media                []struct {
+		Part []struct {
+			File string `json:"file"`
+		} `json:"Part"`
+	} `json:"Media"`
+}
+
+// withFiles adds the item's file paths to a title.
+func (item plexMetadata) withFiles(t Title) Title {
+	for _, m := range item.Media {
+		for _, part := range m.Part {
+			t.addFile(part.File)
+		}
+	}
+	return t
 }
 
 // plexIDs turns Plex GUIDs such as "imdb://tt0111161" into IDs. Legacy agent
@@ -369,7 +384,8 @@ func (p *Plex) Read(ctx context.Context, account Account) ([]Record, error) {
 				title = Title{Kind: Episode, IDs: plexIDs(item), Series: index.showIDs[item.GrandparentRatingKey],
 					Season: int(item.ParentIndex), Episode: int(item.Index), Name: item.GrandparentTitle + " " + seLabel(int(item.ParentIndex), int(item.Index))}
 			}
-			if len(title.Keys()) == 0 {
+			title = item.withFiles(title)
+			if !title.matchable() {
 				continue
 			}
 			rec := Record{Title: title, Ref: item.RatingKey, Duration: time.Duration(item.Duration) * time.Millisecond}
@@ -405,6 +421,11 @@ type plexIndex struct {
 	showIDs  map[string]IDs
 	mu       sync.Mutex
 	episodes map[string]map[string]string // show -> "SxE" -> ratingKey
+	// files maps file keys to rating keys: movies at build time, episodes
+	// the first time an episode needs a file match.
+	files        map[string]string
+	episodeFiles bool
+	sections     []plexSection
 }
 
 func (p *Plex) libraryIndex(ctx context.Context) (*plexIndex, error) {
@@ -418,7 +439,8 @@ func (p *Plex) libraryIndex(ctx context.Context) (*plexIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	index := &plexIndex{movies: map[string]string{}, shows: map[string]string{}, showIDs: map[string]IDs{}, episodes: map[string]map[string]string{}}
+	index := &plexIndex{movies: map[string]string{}, shows: map[string]string{}, showIDs: map[string]IDs{},
+		episodes: map[string]map[string]string{}, files: map[string]string{}, sections: sections}
 	for _, section := range sections {
 		plexType, target := 1, index.movies
 		if section.Type == "show" {
@@ -432,6 +454,10 @@ func (p *Plex) libraryIndex(ctx context.Context) (*plexIndex, error) {
 			ids := plexIDs(item)
 			if plexType == 2 {
 				index.showIDs[item.RatingKey] = ids
+			} else {
+				for _, fk := range item.withFiles(Title{Kind: Movie}).FileKeys() {
+					index.files[fk] = item.RatingKey
+				}
 			}
 			for _, pair := range ids.pairs() {
 				if _, taken := target[pair[0]+":"+pair[1]]; !taken {
@@ -468,20 +494,67 @@ func (p *Plex) Resolve(ctx context.Context, _ Account, titles []Title) (map[int]
 				found[i] = ref
 			}
 		case Episode:
-			show := lookupIDs(index.shows, t.Series)
-			if show == "" {
-				continue
+			if show := lookupIDs(index.shows, t.Series); show != "" {
+				episodes, err := p.showEpisodes(ctx, index, show)
+				if err != nil {
+					return nil, err
+				}
+				if ref := episodes[strconv.Itoa(t.Season)+"x"+strconv.Itoa(t.Episode)]; ref != "" {
+					found[i] = ref
+				}
 			}
-			episodes, err := p.showEpisodes(ctx, index, show)
-			if err != nil {
+		}
+		if _, ok := found[i]; ok || len(t.Files) == 0 {
+			continue
+		}
+		// No ID match: fall back to the file name.
+		if t.Kind == Episode {
+			if err := p.indexEpisodeFiles(ctx, index); err != nil {
 				return nil, err
 			}
-			if ref := episodes[strconv.Itoa(t.Season)+"x"+strconv.Itoa(t.Episode)]; ref != "" {
+		}
+		index.mu.Lock()
+		for _, fk := range t.FileKeys() {
+			if ref := index.files[fk]; ref != "" {
 				found[i] = ref
+				break
+			}
+		}
+		index.mu.Unlock()
+	}
+	return found, nil
+}
+
+// indexEpisodeFiles adds every episode's files to the index, once per run.
+func (p *Plex) indexEpisodeFiles(ctx context.Context, index *plexIndex) error {
+	index.mu.Lock()
+	done := index.episodeFiles
+	index.mu.Unlock()
+	if done {
+		return nil
+	}
+	files := map[string]string{}
+	for _, section := range index.sections {
+		if section.Type != "show" {
+			continue
+		}
+		items, err := p.listAll(ctx, p.ownerToken, section.Key, 4)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			for _, fk := range item.withFiles(Title{Kind: Episode}).FileKeys() {
+				files[fk] = item.RatingKey
 			}
 		}
 	}
-	return found, nil
+	index.mu.Lock()
+	for k, v := range files {
+		index.files[k] = v
+	}
+	index.episodeFiles = true
+	index.mu.Unlock()
+	return nil
 }
 
 func (p *Plex) showEpisodes(ctx context.Context, index *plexIndex, show string) (map[string]string, error) {

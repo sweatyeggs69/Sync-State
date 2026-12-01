@@ -96,21 +96,22 @@ func (e *Engine) SyncPerson(ctx context.Context, person string, bindings []Bindi
 		cur[b.Endpoint.Name()] = byRef
 	}
 
-	// Group the same title across endpoints by shared match keys.
-	groups := newUnion()
-	addAll := func(recs map[string]Record) {
-		for _, r := range recs {
-			groups.add(r.Title.Keys())
-		}
-	}
+	// Group the same title across endpoints: by external IDs first, then by
+	// file name where the IDs don't contradict.
+	var all []Title
 	for _, recs := range cur {
-		addAll(recs)
+		for _, r := range recs {
+			all = append(all, r.Title)
+		}
 	}
 	if prev != nil {
 		for _, recs := range prev.Endpoints {
-			addAll(recs)
+			for _, r := range recs {
+				all = append(all, r.Title)
+			}
 		}
 	}
+	groups := groupTitles(all)
 
 	changes := e.detect(prev, cur, bindings, firstSync, now)
 
@@ -118,7 +119,7 @@ func (e *Engine) SyncPerson(ctx context.Context, person string, bindings []Bindi
 	// move; among those, the newest wins.
 	winners := map[string]change{}
 	for _, c := range changes {
-		g := groups.group(c.title.Keys())
+		g := groups.group(c.title.allKeys())
 		if g == "" {
 			continue
 		}
@@ -133,7 +134,7 @@ func (e *Engine) SyncPerson(ctx context.Context, person string, bindings []Bindi
 	for name, recs := range cur {
 		located[name] = map[string]Record{}
 		for _, r := range recs {
-			if g := groups.group(r.Title.Keys()); g != "" {
+			if g := groups.group(r.Title.allKeys()); g != "" {
 				if _, taken := located[name][g]; !taken {
 					located[name][g] = r
 				}
@@ -304,18 +305,19 @@ func (e *Engine) detect(prev *Snapshot, cur map[string]map[string]Record, bindin
 		// The source wins outright: everything it has is copied, and
 		// anything watched elsewhere but not on the source is unwatched.
 		additions(source, cur[source])
-		onSource := newUnion()
+		var watchedOnSource []Title
 		for _, r := range cur[source] {
 			if r.Watched {
-				onSource.add(r.Title.Keys())
+				watchedOnSource = append(watchedOnSource, r.Title)
 			}
 		}
+		onSource := groupTitles(watchedOnSource)
 		for name, recs := range cur {
 			if name == source {
 				continue
 			}
 			for _, r := range recs {
-				if (r.Watched || r.Position > 0) && onSource.group(r.Title.Keys()) == "" {
+				if (r.Watched || r.Position > 0) && onSource.group(r.Title.allKeys()) == "" {
 					changes = append(changes, change{kind: changeUnwatched, at: now, source: source, ref: "", title: r.Title})
 				}
 			}
@@ -369,6 +371,71 @@ func absDuration(d time.Duration) time.Duration {
 		return -d
 	}
 	return d
+}
+
+// groupTitles joins titles that share an ID key, then joins groups that
+// share a file only when their identities agree: same kind and no
+// conflicting movie or show IDs. Episode numbers may differ, which is the
+// point: the same file numbered differently by TVDB and TMDB.
+func groupTitles(titles []Title) *union {
+	u := newUnion()
+	nodes := make([]string, len(titles))
+	for i, t := range titles {
+		keys := t.Keys()
+		if len(keys) == 0 {
+			keys = t.FileKeys()[:min(1, len(t.Files))]
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		u.add(keys)
+		nodes[i] = keys[0]
+	}
+	identity := map[string]map[string]string{} // root -> merged identity
+	for i, t := range titles {
+		if nodes[i] == "" {
+			continue
+		}
+		root := u.find(nodes[i])
+		if identity[root] == nil {
+			identity[root] = map[string]string{}
+		}
+		for k, v := range t.identity() {
+			identity[root][k] = v
+		}
+	}
+	for i, t := range titles {
+		if nodes[i] == "" {
+			continue
+		}
+		for _, fk := range t.FileKeys() {
+			mine := u.find(nodes[i])
+			if _, seen := u.parent[fk]; !seen {
+				u.add([]string{fk})
+				u.parent[fk] = mine
+				continue
+			}
+			other := u.find(fk)
+			if other == mine || conflicts(identity[mine], identity[other]) {
+				continue
+			}
+			u.parent[other] = mine
+			for k, v := range identity[other] {
+				identity[mine][k] = v
+			}
+			delete(identity, other)
+		}
+	}
+	return u
+}
+
+func conflicts(a, b map[string]string) bool {
+	for k, v := range a {
+		if w, ok := b[k]; ok && w != v {
+			return true
+		}
+	}
+	return false
 }
 
 // union groups match keys: titles sharing any key are one title.
